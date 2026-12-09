@@ -80,7 +80,11 @@ func insertApps(content []byte, apps []AppConfig) ([]byte, error) {
 		if valNode.Kind == yaml.SequenceNode && len(valNode.Content) > 0 {
 			indent = valNode.Content[0].Column - 1 - 2
 		} else {
-			lines[keyNode.Line-1] = "apps:"
+			comment := ""
+			if i := strings.Index(lines[keyNode.Line-1], " #"); i >= 0 {
+				comment = lines[keyNode.Line-1][i:]
+			}
+			lines[keyNode.Line-1] = "apps:" + comment
 		}
 		end := len(lines)
 		if nextLine > 0 {
@@ -160,6 +164,9 @@ func saveTrackedApps(apps []AppConfig) (string, error) {
 		return path, writeFileAtomic(path, data, 0600)
 	}
 
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return "", err

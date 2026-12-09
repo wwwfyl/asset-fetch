@@ -205,3 +205,41 @@ func TestInsertAppsRejectsChangedExistingApp(t *testing.T) {
 		t.Fatalf("config rewritten:\n%s", b)
 	}
 }
+
+func TestInsertAppsKeepsEmptyListComment(t *testing.T) {
+	out, err := insertApps([]byte("apps: [] # tracked tools\n"), []AppConfig{{Name: "a", Repo: "x/a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(out), "apps: # tracked tools\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
+func TestSaveTrackedAppsKeepsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on windows")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	real := filepath.Join(home, "dotfiles", "afetch.yaml")
+	os.MkdirAll(filepath.Dir(real), 0755)
+	os.WriteFile(real, []byte("apps:\n"), 0600)
+	link := defaultConfigPath()
+	os.MkdirAll(filepath.Dir(link), 0755)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := saveTrackedApps([]AppConfig{{Name: "a", Repo: "x/a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Lstat(link); st.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink replaced by a regular file")
+	}
+	data, _ := os.ReadFile(real)
+	if len(parseApps(t, data).Apps) != 1 {
+		t.Fatalf("target not updated:\n%s", data)
+	}
+}

@@ -135,6 +135,7 @@ func main() {
 		errorMsg:          configErr,
 		apps:              apps,
 		tiles:             tiles,
+		offerTrack:        urlMode,
 	}
 
 	p := tea.NewProgram(m)

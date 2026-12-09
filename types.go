@@ -217,6 +217,7 @@ const (
 	StateAssets
 	StateDownloading
 	StateFinished
+	StateTrackPrompt
 )
 
 // TileStatus tracks the per-app card lifecycle on the dashboard.

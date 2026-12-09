@@ -29,6 +29,8 @@ type model struct {
 
 	downloadHadErrors bool
 	addFlow           bool
+	offerTrack        bool
+	track             *trackPrompt
 
 	// Helper components
 	assetFormatter    AssetFormatter
@@ -94,10 +96,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyMsg:
 		key := msg.String()
-		// While search input is active, "q" is a literal filter character,
-		// not the quit/back key.
-		searchTyping := key == "q" && m.listView.searchActive &&
-			(m.state == StateReleases || m.state == StateAssets)
+		// While search input is active, and in the track prompt, "q" is a
+		// literal character, not the quit/back key.
+		searchTyping := key == "q" && (m.state == StateTrackPrompt ||
+			m.listView.searchActive && (m.state == StateReleases || m.state == StateAssets))
 		if (key == "ctrl+c" || key == "q") && !searchTyping {
 			if m.downloading {
 				if m.downloadCancel != nil {
@@ -140,12 +142,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleReleasesInput(key)
 		case StateAssets:
 			return m.handleAssetsInput(key)
+		case StateTrackPrompt:
+			return m.handleTrackInput(key)
 		case StateDownloading, StateFinished:
 			// No input handling during download states
 			return m, nil
 		}
 
 	case releasesMsg:
+		m.releases = msg.releases
 		// If a specific tag was requested, go directly to assets
 		if m.tag != "" {
 			m.listView.SetAssets(msg.assets)
@@ -159,7 +164,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			// Show releases list
 			m.listView.SetReleases(msg.releases)
-			m.releases = msg.releases
 			m.state = StateReleases
 			m.loading = false
 		}
@@ -337,6 +341,14 @@ func (m model) startDownload() (tea.Model, tea.Cmd) {
 			selectedAssets = []AssetInfo{*currentAsset}
 		}
 	}
+	if m.offerTrack {
+		cwd, _ := os.Getwd()
+		if p := buildTrackPrompt(m.repoOwner, m.repoName, selectedAssets, m.releases, m.apps, cwd); p != nil {
+			m.track = p
+			m.state = StateTrackPrompt
+			return m, nil
+		}
+	}
 	return m.startQueue(selectedAssets)
 }
 
@@ -480,6 +492,8 @@ func (m model) View() string {
 		return renderDashboard(m)
 	case StateReleases, StateAssets:
 		return m.listView.Render()
+	case StateTrackPrompt:
+		return renderTrackPrompt(m.track)
 	case StateDownloading:
 		return "Download progress:\n\n" +
 			m.progressFormatter.RenderProgressTable(m.downloadQueue.assets, m.downloadQueue.progress)

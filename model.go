@@ -27,6 +27,9 @@ type model struct {
 	downloadSuccess  bool
 	downloadResult   string
 
+	downloadHadErrors bool
+	addFlow           bool
+
 	// Helper components
 	assetFormatter    AssetFormatter
 	progressFormatter ProgressFormatter
@@ -215,26 +218,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case downloadErrorMsg:
 		m.downloading = false
-
-		// Move to next download in queue
-		if m.downloadQueue.NextDownload() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
-		} else {
-			// All downloads completed (with errors)
-			m.downloadFinished = true
-			m.downloadSuccess = false
-			m.downloadResult = "Downloads completed with errors"
-			m.state = StateFinished
-			// Exit after showing results
-			return m, tea.Quit
-		}
+		m.downloadHadErrors = true
+		return m.advanceQueue()
 
 	case cancelDownloadMsg:
 		// The shared download context is cancelled for good, so downloads
@@ -256,24 +241,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Mark current download as completed with actual file size
 		m.downloadQueue.CompleteCurrentDownload(actualSize)
 
-		if m.downloadQueue.NextDownload() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
-		}
-
-		// All downloads completed
-		m.downloadFinished = true
-		m.downloadSuccess = true
-		m.downloadResult = "All files downloaded and verified successfully"
-		m.state = StateFinished
-		// Exit after showing results
-		return m, tea.Quit
+		return m.advanceQueue()
 	}
 
 	return m, nil
@@ -368,21 +336,53 @@ func (m model) startDownload() (tea.Model, tea.Cmd) {
 			selectedAssets = []AssetInfo{*currentAsset}
 		}
 	}
-	if len(selectedAssets) > 0 {
-		m.downloadQueue.Reset()
-		m.downloadQueue.AddMultiple(selectedAssets)
-		if !m.downloadQueue.IsEmpty() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
-		}
+	return m.startQueue(selectedAssets)
+}
+
+func (m model) startQueue(assets []AssetInfo) (tea.Model, tea.Cmd) {
+	if len(assets) == 0 {
+		return m, nil
 	}
-	return m, nil
+	m.downloadHadErrors = false
+	m.downloadQueue.Reset()
+	m.downloadQueue.AddMultiple(assets)
+	return m.startCurrent()
+}
+
+func (m model) startCurrent() (tea.Model, tea.Cmd) {
+	asset := m.downloadQueue.GetCurrent()
+	m.currentProgress = &ProgressState{}
+	return m, tea.Batch(
+		func() tea.Msg {
+			return startDownloadProgressMsg{asset: *asset}
+		},
+		downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
+	)
+}
+
+func (m model) advanceQueue() (tea.Model, tea.Cmd) {
+	if m.downloadQueue.NextDownload() {
+		return m.startCurrent()
+	}
+	return m.finishQueue()
+}
+
+func (m model) finishQueue() (tea.Model, tea.Cmd) {
+	m.downloadFinished = true
+	m.downloadSuccess = !m.downloadHadErrors
+	if m.downloadHadErrors {
+		m.downloadResult = "Downloads completed with errors"
+	} else {
+		m.downloadResult = "All files downloaded and verified successfully"
+	}
+	if m.addFlow {
+		m.addFlow = false
+		m.fromDashboard = false
+		m.state = StateDashboard
+		return m, initDashboardTiles(m)
+	}
+	m.state = StateFinished
+	return m, tea.Quit
 }
 
 // handleDashboardInput handles key input when the dashboard is the active state.

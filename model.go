@@ -206,14 +206,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case updateDownloadProgressMsg:
+		cur := m.downloadQueue.GetCurrent()
+		if !m.downloading || m.state != StateDownloading || cur == nil || *cur != msg.asset {
+			return m, nil
+		}
 		downloaded, _ := m.currentProgress.Get()
 		m.downloadQueue.UpdateProgress(downloaded, msg.asset.Size)
 
 		return m, tea.Tick(time.Second, func(tick time.Time) tea.Msg {
-			if m.downloading {
-				return updateDownloadProgressMsg{asset: msg.asset}
-			}
-			return nil
+			return updateDownloadProgressMsg{asset: msg.asset}
 		})
 
 	case downloadErrorMsg:

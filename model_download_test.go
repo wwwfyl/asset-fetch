@@ -65,3 +65,19 @@ func TestQueueFinishURLModeQuits(t *testing.T) {
 		t.Fatal("expected finished + quit")
 	}
 }
+
+func TestProgressTickStopsAfterQueueFinish(t *testing.T) {
+	m := queueModel(1)
+	m.addFlow, m.fromDashboard = true, true
+	m.downloading = true
+	m.currentProgress = &ProgressState{}
+	asset := *m.downloadQueue.GetCurrent()
+	_, cmd := m.Update(updateDownloadProgressMsg{asset: asset})
+	if cmd == nil {
+		t.Fatal("tick should re-arm while downloading")
+	}
+	next, _ := m.Update(downloadCompleteMsg{})
+	if _, cmd := next.Update(updateDownloadProgressMsg{asset: asset}); cmd != nil {
+		t.Fatal("tick re-armed after queue finished")
+	}
+}

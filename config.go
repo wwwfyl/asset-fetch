@@ -47,24 +47,15 @@ func findConfigFile() (string, error) {
 		return "", err
 	}
 
-	var homeDir string
-	if runtime.GOOS == "windows" {
-		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-			homeDir = filepath.Join(localAppData, "afetch")
-		}
-	} else {
-		homeDir = filepath.Join(os.Getenv("HOME"), ".config")
-	}
-
 	// Probe order: script dir (.yaml, .conf) then home dir (.yaml, .conf).
 	candidates := []string{
 		filepath.Join(scriptDir, "afetch.yaml"),
 		filepath.Join(scriptDir, "afetch.conf"),
 	}
-	if homeDir != "" {
+	if homeYAML := defaultConfigPath(); homeYAML != "" {
 		candidates = append(candidates,
-			filepath.Join(homeDir, "afetch.yaml"),
-			filepath.Join(homeDir, "afetch.conf"),
+			homeYAML,
+			filepath.Join(filepath.Dir(homeYAML), "afetch.conf"),
 		)
 	}
 
@@ -75,6 +66,17 @@ func findConfigFile() (string, error) {
 	}
 
 	return "", fmt.Errorf("configuration file not found (checked: %s)", strings.Join(candidates, ", "))
+}
+
+// defaultConfigPath returns the platform-specific home afetch.yaml, or "" when unknown.
+func defaultConfigPath() string {
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			return filepath.Join(localAppData, "afetch", "afetch.yaml")
+		}
+		return ""
+	}
+	return filepath.Join(os.Getenv("HOME"), ".config", "afetch.yaml")
 }
 
 // isLegacyFormat reports whether the content contains REPO_OWNER= or REPO_NAME=

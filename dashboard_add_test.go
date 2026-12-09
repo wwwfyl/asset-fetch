@@ -105,3 +105,28 @@ func TestPasteIntoAddInputAndTrackField(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardIgnoresKeysWhileLoading(t *testing.T) {
+	m := model{state: StateDashboard, loading: true, tiles: []TileInfo{{Name: "a"}}, apps: []AppConfig{{Name: "a", Repo: "o/a"}}}
+	for _, k := range []string{"a", "d", "u"} {
+		m = press(m, k)
+	}
+	if m.addInputActive || m.confirmUninstall || m.tiles[0].Status == TileStatusUpdating {
+		t.Fatalf("dashboard reacted while loading: %+v", m)
+	}
+}
+
+func TestAddFlowErrorShowsReturnHint(t *testing.T) {
+	m := model{state: StateDashboard, addFlow: true, errorMsg: "boom"}
+	if !strings.Contains(m.View(), "Press q to return to the dashboard") {
+		t.Fatalf("view = %q", m.View())
+	}
+}
+
+func TestTileUpdateKeepsBusyStatus(t *testing.T) {
+	m := model{state: StateDashboard, tiles: []TileInfo{{Name: "a", Status: TileStatusUpdating}}}
+	next, _ := m.Update(tileUpdatedMsg{index: 0, latestVersion: "2"})
+	if s := next.(model).tiles[0].Status; s != TileStatusUpdating {
+		t.Fatalf("status = %v", s)
+	}
+}

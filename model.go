@@ -119,7 +119,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if m.state == StateDownloading {
-				if m.addFlow {
+				if m.addFlow && key == "q" {
 					m.queueCancel()
 					m.downloadQueue.Reset()
 					m.downloading = false
@@ -201,6 +201,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tileUpdatedMsg:
 		if msg.index >= 0 && msg.index < len(m.tiles) {
 			t := &m.tiles[msg.index]
+			if t.Status == TileStatusUpdating || t.Status == TileStatusUninstalling {
+				break
+			}
 			if msg.err != "" {
 				t.Status = TileStatusError
 				t.Err = msg.err
@@ -444,6 +447,9 @@ func (m *model) leaveAddFlow() {
 
 // handleDashboardInput handles key input when the dashboard is the active state.
 func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
+	if m.loading {
+		return m, nil
+	}
 	if m.confirmUninstall {
 		switch key {
 		case "y", "Y":
@@ -583,6 +589,8 @@ func (m model) View() string {
 	switch {
 	case m.quitting:
 		return "Goodbye!\n"
+	case m.errorMsg != "" && m.addFlow:
+		return fmt.Sprintf("Error: %s\n\nPress q to return to the dashboard\n", m.errorMsg)
 	case m.errorMsg != "":
 		return fmt.Sprintf("Error: %s\n", m.errorMsg)
 	case m.loading:

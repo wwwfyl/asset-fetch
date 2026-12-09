@@ -175,3 +175,14 @@ func TestLateDownloadErrorAfterAddFlowFinishIgnored(t *testing.T) {
 		t.Fatalf("state=%v hadErrors=%v", got.state, got.downloadHadErrors)
 	}
 }
+
+func TestAddFlowCtrlCQuits(t *testing.T) {
+	m, ctx := downloadingModel(t, true)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if ctx.Err() == nil || cmd == nil {
+		t.Fatal("ctrl+c must cancel the shared context")
+	}
+	if _, cmd = next.Update(cmd()); !hasQuit(cmd) {
+		t.Fatal("ctrl+c must quit even in the add flow")
+	}
+}

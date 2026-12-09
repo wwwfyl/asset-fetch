@@ -105,6 +105,9 @@ func renderTileStatus(t TileInfo) string {
 	case TileStatusUninstalling:
 		return statusLoadingStyle.Render("↻ removing…")
 	case TileStatusReady:
+		if t.InstalledVersion == "" && t.FileApp {
+			return statusUpdateStyle.Render("● update available")
+		}
 		if t.InstalledVersion == "" {
 			return statusLoadingStyle.Render("(not installed)")
 		}

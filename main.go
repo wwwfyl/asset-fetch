@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"strings"
 
@@ -58,19 +57,9 @@ func main() {
 	if len(args) > 0 {
 		arg := args[0]
 		if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
-			parsedURL, err := url.Parse(arg)
-			if err == nil && (parsedURL.Host == "github.com" || parsedURL.Host == "www.github.com") {
-				pathParts := strings.Split(strings.Trim(parsedURL.Path, "/"), "/")
-				if len(pathParts) >= 2 {
-					repoOwner = pathParts[0]
-					repoName = pathParts[1]
-					if len(pathParts) > 4 && pathParts[2] == "releases" && pathParts[3] == "tag" {
-						tag = pathParts[4]
-						startWithReleases = false
-					} else {
-						startWithReleases = true
-					}
-				}
+			var ok bool
+			if repoOwner, repoName, tag, ok = parseRepoRef(arg); ok {
+				startWithReleases = tag == ""
 			}
 			log.Printf("url mode: owner=%q repo=%q tag=%q startWithReleases=%v", repoOwner, repoName, tag, startWithReleases)
 		}

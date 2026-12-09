@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,16 +45,13 @@ func downloadAsset(ctx context.Context, asset AssetInfo, token, destDir string, 
 			return downloadErrorMsg(fmt.Sprintf("HTTP error: %d", resp.StatusCode))
 		}
 
-		filePath := asset.Name
-		if destDir != "" {
-			filePath = destDir + string(os.PathSeparator) + asset.Name
-		}
+		filePath := filepath.Join(destDir, asset.Name)
+		partPath := filePath + ".part"
 
-		out, err := os.Create(filePath)
+		out, err := os.Create(partPath)
 		if err != nil {
 			return downloadErrorMsg(fmt.Sprintf("Error creating file: %v", err))
 		}
-		defer out.Close()
 
 		progressReader := &ProgressReader{
 			reader: resp.Body,
@@ -64,18 +62,31 @@ func downloadAsset(ctx context.Context, asset AssetInfo, token, destDir string, 
 		}
 
 		_, err = io.Copy(out, progressReader)
+		closeErr := out.Close()
+		if err == nil {
+			err = closeErr
+		}
 		if err != nil {
+			os.Remove(partPath) //nolint:errcheck
 			if errors.Is(ctx.Err(), context.Canceled) {
-				os.Remove(filePath) //nolint:errcheck
 				return downloadErrorMsg("Download cancelled by user")
 			}
-			os.Remove(filePath) //nolint:errcheck
 			return downloadErrorMsg(fmt.Sprintf("Error writing file: %v", err))
 		}
 
-		if err := verifyChecksum(filePath, asset.Digest); err != nil {
-			os.Remove(filePath) //nolint:errcheck
+		if err := verifyChecksum(partPath, asset.Digest); err != nil {
+			os.Remove(partPath) //nolint:errcheck
 			return downloadErrorMsg(fmt.Sprintf("Checksum verification failed for %s: %v", filePath, err))
+		}
+
+		if err := os.Rename(partPath, filePath); err != nil {
+			os.Remove(partPath) //nolint:errcheck
+			return downloadErrorMsg(fmt.Sprintf("Error finalizing file: %v", err))
+		}
+		if asset.ReleaseTag != "" {
+			if err := writeMarker(filePath, asset.ReleaseTag); err != nil {
+				return downloadErrorMsg(fmt.Sprintf("Error writing version marker: %v", err))
+			}
 		}
 
 		return downloadCompleteMsg{filename: filePath}

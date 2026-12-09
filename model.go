@@ -111,9 +111,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if (key == "ctrl+c" || key == "q") && !searchTyping {
 			if key == "q" && m.addFlow && m.errorMsg != "" {
 				m.errorMsg = ""
-				m.addFlow = false
-				m.fromDashboard = false
-				m.offerTrack = false
+				m.leaveAddFlow()
 				m.loading = false
 				m.state = StateDashboard
 				return m, nil
@@ -134,10 +132,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else if m.fromDashboard && (m.state == StateReleases || m.state == StateAssets) {
 				// Go back to the dashboard.
 				m.state = StateDashboard
-				m.fromDashboard = false
 				m.fromReleasesView = false
-				m.addFlow = false
-				m.offerTrack = false
+				m.leaveAddFlow()
 				return m, nil
 			} else if m.state == StateDashboard && m.confirmUninstall {
 				m.confirmUninstall = false
@@ -408,13 +404,19 @@ func (m model) finishQueue() (tea.Model, tea.Cmd) {
 		m.downloadResult = "All files downloaded and verified successfully"
 	}
 	if m.addFlow {
-		m.addFlow = false
-		m.fromDashboard = false
+		m.leaveAddFlow()
 		m.state = StateDashboard
 		return m, initDashboardTiles(m)
 	}
 	m.state = StateFinished
 	return m, tea.Quit
+}
+
+// leaveAddFlow drops the add-flow state so later dashboard downloads neither
+// offer tracking nor reuse the folder picked in the prompt.
+func (m *model) leaveAddFlow() {
+	m.addFlow, m.fromDashboard, m.offerTrack = false, false, false
+	m.downloadDir, _ = os.Getwd()
 }
 
 // handleDashboardInput handles key input when the dashboard is the active state.
@@ -546,6 +548,7 @@ func (m model) openAppReleases(idx int) (tea.Model, tea.Cmd) {
 	m.assetMask = app.AssetMask
 	m.gitHubToken = tokenForApp(app, m.globalToken)
 	m.fromDashboard = true
+	m.offerTrack = false
 	m.loading = true
 	return m, fetchReleases(m)
 }

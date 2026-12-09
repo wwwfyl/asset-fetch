@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -79,5 +80,43 @@ func TestProgressTickStopsAfterQueueFinish(t *testing.T) {
 	next, _ := m.Update(downloadCompleteMsg{})
 	if _, cmd := next.Update(updateDownloadProgressMsg{asset: asset}); cmd != nil {
 		t.Fatal("tick re-armed after queue finished")
+	}
+}
+
+func TestAddFlowFinishResetsTrackState(t *testing.T) {
+	cwd, _ := os.Getwd()
+	m := queueModel(1)
+	m.addFlow, m.fromDashboard, m.offerTrack = true, true, true
+	m.downloadDir = "/picked"
+	m.apps = []AppConfig{{Name: "x", Repo: "o/x"}}
+	next, _ := m.Update(downloadCompleteMsg{})
+	next, _ = next.(model).openAppReleases(0)
+	m = next.(model)
+	m.listView.SetAssets([]AssetInfo{{Name: "y-1.0.tar.gz", ReleaseTag: "v1"}})
+	next, _ = m.startDownload()
+	m = next.(model)
+	if m.state == StateTrackPrompt || m.downloadDir != cwd {
+		t.Fatalf("state=%v downloadDir=%q", m.state, m.downloadDir)
+	}
+
+	m = model{offerTrack: true, apps: []AppConfig{{Name: "x", Repo: "o/x"}}}
+	next, _ = m.openAppReleases(0)
+	if next.(model).offerTrack {
+		t.Fatal("openAppReleases must clear offerTrack")
+	}
+}
+
+func TestAddFlowQBackResetsTrackState(t *testing.T) {
+	cwd, _ := os.Getwd()
+	for _, m := range []model{
+		{state: StateDashboard, errorMsg: "boom"},
+		{state: StateAssets},
+	} {
+		m.addFlow, m.fromDashboard, m.offerTrack, m.downloadDir = true, true, true, "/picked"
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+		got := next.(model)
+		if got.state != StateDashboard || got.offerTrack || got.addFlow || got.downloadDir != cwd {
+			t.Fatalf("state=%v offerTrack=%v addFlow=%v dir=%q", got.state, got.offerTrack, got.addFlow, got.downloadDir)
+		}
 	}
 }

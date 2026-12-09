@@ -80,12 +80,19 @@ Run `./afetch` without arguments. Each tile shows the app name, latest GitHub ve
 | Key               | Action                                                |
 |-------------------|-------------------------------------------------------|
 | `Tab` / `←` / `→` | Move focus between tiles                              |
+| `a`               | Add a project by `owner/repo` or GitHub URL           |
 | `u`               | Run the update pipeline for the focused tile          |
 | `d`               | Uninstall the focused tile (prompts for confirmation) |
 | `Enter`           | Open the GitHub releases list for the focused tile    |
 | `q` / `Ctrl+C`    | Quit                                                  |
 
 `Shift+Tab`, `h`, and `l` are also accepted as navigation aliases.
+
+### Adding projects
+
+After you choose assets in `afetch <url>`, or press `a` on the dashboard and enter `owner/repo` or a GitHub URL, afetch offers to track the project. `Tab` moves to the next field, `Enter` saves it to the config and downloads, `Esc` skips tracking. A project with the same repo and asset mask is skipped as a duplicate.
+
+Each download writes a marker `.<asset>.afetch` next to the file with the release tag. A file project has no `install` steps and no `version.command`: `u` downloads the asset into `download_dir`, and the tile status comes from the marker.
 
 ### Releases and assets views
 
@@ -128,6 +135,7 @@ If the config has exactly one app and that app has `asset_mask` set, `afetch` sk
 | `repo`         | `owner/repo` on GitHub.                                                              |
 | `release_type` | `latest` (default), `latest-stable` (skip prereleases), or `pre-release`.            |
 | `asset_mask`   | Asset filename glob (e.g. `*windows_x86_64.zip`). Required for `u` (update).         |
+| `download_dir` | Where `u` saves the asset for file projects (no `install` steps, no `version.command`). Defaults to the current directory. |
 | `install_dir`  | Destination directory. Defaults to `/usr/local/bin` for root, `$HOME/bin` otherwise. |
 | `github_token` | Per-app override of the top-level token.                                             |
 | `version`      | How to detect the locally installed version (see below).                             |

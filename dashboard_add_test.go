@@ -1,0 +1,93 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func press(m model, s string) model {
+	var msg tea.KeyMsg
+	switch s {
+	case "enter":
+		msg = tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	default:
+		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+	}
+	next, _ := m.Update(msg)
+	return next.(model)
+}
+
+func typeText(m model, s string) model {
+	for _, r := range s {
+		m = press(m, string(r))
+	}
+	return m
+}
+
+func TestAKeyOpensInput(t *testing.T) {
+	m := press(model{state: StateDashboard}, "a")
+	if !m.addInputActive {
+		t.Fatal("a should open the input")
+	}
+	m = typeText(m, "qx/y")
+	if m.addInput != "qx/y" {
+		t.Fatalf("addInput = %q", m.addInput)
+	}
+	m = press(m, "esc")
+	if m.addInputActive || m.addInput != "" {
+		t.Fatalf("esc should close and clear: %v %q", m.addInputActive, m.addInput)
+	}
+}
+
+func TestAddInputRejectsBadRef(t *testing.T) {
+	m := typeText(press(model{state: StateDashboard}, "a"), "foo")
+	m = press(m, "enter")
+	if m.addInputErr == "" || m.errorMsg != "" || m.state != StateDashboard || !m.addInputActive {
+		t.Fatalf("bad ref handling wrong: %+v", m)
+	}
+}
+
+func TestAddInputStartsFlow(t *testing.T) {
+	m := model{state: StateDashboard, globalToken: "g"}
+	m = typeText(press(m, "a"), "owner/repo")
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if cmd == nil {
+		t.Fatal("expected fetch cmd")
+	}
+	if m.repoOwner != "owner" || m.repoName != "repo" || !m.addFlow || !m.fromDashboard || !m.offerTrack || !m.loading {
+		t.Fatalf("flow not started: %+v", m)
+	}
+	if m.assetMask != "" || !m.startWithReleases {
+		t.Fatal("mask/startWithReleases wrong")
+	}
+	if m.gitHubToken != tokenForRepo("owner", "repo", m.apps, m.globalToken) {
+		t.Fatal("token mismatch")
+	}
+	if m.addInputActive || m.addInput != "" {
+		t.Fatal("input should close")
+	}
+}
+
+func TestAddFlowErrorQReturnsToDashboard(t *testing.T) {
+	m := model{state: StateDashboard, addFlow: true, fromDashboard: true, offerTrack: true, errorMsg: "boom"}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	m = next.(model)
+	if m.state != StateDashboard || m.errorMsg != "" || m.addFlow || m.quitting || cmd != nil {
+		t.Fatalf("unexpected: %+v", m)
+	}
+}
+
+func TestDashboardBarText(t *testing.T) {
+	if !strings.Contains(dashboardBarText(model{}), "a add") {
+		t.Fatal("bar lacks a add")
+	}
+	got := dashboardBarText(model{addInputActive: true, addInput: "ow", addInputErr: "bad"})
+	if !strings.Contains(got, "Add repo: ow█") || !strings.Contains(got, "bad") {
+		t.Fatalf("got %q", got)
+	}
+}

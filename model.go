@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -31,6 +33,10 @@ type model struct {
 	addFlow           bool
 	offerTrack        bool
 	track             *trackPrompt
+
+	addInputActive bool
+	addInput       string
+	addInputErr    string
 
 	// Helper components
 	assetFormatter    AssetFormatter
@@ -96,11 +102,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyMsg:
 		key := msg.String()
-		// While search input is active, and in the track prompt, "q" is a
-		// literal character, not the quit/back key.
+		// While search input is active, in the track prompt and in the
+		// dashboard add input, "q" is a literal character, not the quit/back key.
 		searchTyping := key == "q" && (m.state == StateTrackPrompt ||
+			m.state == StateDashboard && m.addInputActive ||
 			m.listView.searchActive && (m.state == StateReleases || m.state == StateAssets))
 		if (key == "ctrl+c" || key == "q") && !searchTyping {
+			if key == "q" && m.addFlow && m.errorMsg != "" {
+				m.errorMsg = ""
+				m.addFlow = false
+				m.fromDashboard = false
+				m.offerTrack = false
+				m.loading = false
+				m.state = StateDashboard
+				return m, nil
+			}
 			if m.downloading {
 				if m.downloadCancel != nil {
 					m.downloadCancel()
@@ -119,6 +135,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.state = StateDashboard
 				m.fromDashboard = false
 				m.fromReleasesView = false
+				m.addFlow = false
+				m.offerTrack = false
 				return m, nil
 			} else if m.state == StateDashboard && m.confirmUninstall {
 				m.confirmUninstall = false
@@ -420,6 +438,16 @@ func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if m.addInputActive {
+		return m.handleAddInput(key)
+	}
+	if key == "a" {
+		m.addInputActive = true
+		m.addInput = ""
+		m.addInputErr = ""
+		return m, nil
+	}
+
 	n := len(m.tiles)
 	if n == 0 {
 		return m, nil
@@ -445,6 +473,43 @@ func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
 	case "d":
 		if m.selectedTile >= 0 && m.selectedTile < len(m.apps) {
 			m.confirmUninstall = true
+		}
+	}
+	return m, nil
+}
+
+func (m model) handleAddInput(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "esc":
+		m.addInputActive = false
+		m.addInput = ""
+		m.addInputErr = ""
+	case "backspace":
+		if r := []rune(m.addInput); len(r) > 0 {
+			m.addInput = string(r[:len(r)-1])
+		}
+	case "enter":
+		owner, repo, tag, ok := parseRepoRef(strings.TrimSpace(m.addInput))
+		if !ok {
+			m.addInputErr = "expected owner/repo or a GitHub URL"
+			return m, nil
+		}
+		m.addInputActive = false
+		m.addInput = ""
+		m.addInputErr = ""
+		m.repoOwner, m.repoName, m.tag = owner, repo, tag
+		m.startWithReleases = tag == ""
+		m.assetMask = ""
+		m.gitHubToken = tokenForRepo(owner, repo, m.apps, m.globalToken)
+		m.addFlow = true
+		m.fromDashboard = true
+		m.offerTrack = true
+		m.loading = true
+		return m, fetchReleases(m)
+	default:
+		if utf8.RuneCountInString(key) == 1 {
+			m.addInput += key
+			m.addInputErr = ""
 		}
 	}
 	return m, nil

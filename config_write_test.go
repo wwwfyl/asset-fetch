@@ -181,3 +181,27 @@ func TestSaveTrackedApps(t *testing.T) {
 		t.Fatalf("got %+v", cfg.Apps)
 	}
 }
+
+func TestInsertAppsRejectsChangedExistingApp(t *testing.T) {
+	in := "github_token: t\napps:\n  - repo: x/a\n    name: |+\n      a\n\n\n"
+	if out, err := insertApps([]byte(in), []AppConfig{{Name: "b", Repo: "x/b"}}); err == nil {
+		t.Fatalf("expected error, got:\n%s", out)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	path := defaultConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(in), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveTrackedApps([]AppConfig{{Name: "b", Repo: "x/b"}}); err == nil {
+		t.Fatal("expected save error")
+	}
+	if b, _ := os.ReadFile(path); string(b) != in {
+		t.Fatalf("config rewritten:\n%s", b)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -102,6 +103,11 @@ func insertApps(content []byte, apps []AppConfig) ([]byte, error) {
 	}
 	if len(got.Apps) != len(old.Apps)+len(apps) {
 		return nil, fmt.Errorf("cannot safely add to config: expected %d apps, got %d", len(old.Apps)+len(apps), len(got.Apps))
+	}
+	rest, oldRest := got, old
+	rest.Apps, oldRest.Apps = nil, nil
+	if !reflect.DeepEqual(rest, oldRest) || len(old.Apps) > 0 && !reflect.DeepEqual(got.Apps[:len(old.Apps)], old.Apps) {
+		return nil, errors.New("cannot safely add to config: existing settings would change")
 	}
 	for i, want := range apps {
 		g := got.Apps[len(old.Apps)+i]

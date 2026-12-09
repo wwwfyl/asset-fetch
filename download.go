@@ -79,6 +79,8 @@ func downloadAsset(ctx context.Context, asset AssetInfo, token, destDir string, 
 			return downloadErrorMsg(fmt.Sprintf("Checksum verification failed for %s: %v", filePath, err))
 		}
 
+		// Drop the old marker first so a failed marker write never vouches for the new file.
+		os.Remove(markerPath(filePath)) //nolint:errcheck
 		if err := os.Rename(partPath, filePath); err != nil {
 			os.Remove(partPath) //nolint:errcheck
 			return downloadErrorMsg(fmt.Sprintf("Error finalizing file: %v", err))

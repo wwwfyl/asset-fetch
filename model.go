@@ -56,6 +56,8 @@ type model struct {
 	// Download lifecycle (per-model, not global)
 	downloadCtx    context.Context
 	downloadCancel context.CancelFunc
+	queueCtx       context.Context // child of downloadCtx, one per download queue
+	queueCancel    context.CancelFunc
 
 	// Injected from config at startup
 	gitHubToken string // effective token for the current single-app session
@@ -116,7 +118,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.state = StateDashboard
 				return m, nil
 			}
-			if m.downloading {
+			if m.state == StateDownloading {
+				if m.addFlow {
+					m.queueCancel()
+					m.downloadQueue.Reset()
+					m.downloading = false
+					m.errorMsg = ""
+					m.leaveAddFlow()
+					m.state = StateDashboard
+					return m, initDashboardTiles(m)
+				}
 				if m.downloadCancel != nil {
 					m.downloadCancel()
 				}
@@ -214,7 +225,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case startDownloadProgressMsg:
-		// Start download progress updates
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil // queue already finished or cancelled
+		}
 		m.downloading = true
 		m.state = StateDownloading
 		return m, tea.Tick(time.Second, func(tick time.Time) tea.Msg {
@@ -237,6 +250,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case downloadErrorMsg:
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil
+		}
 		m.downloading = false
 		m.downloadHadErrors = true
 		return m.advanceQueue()
@@ -250,6 +266,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case downloadCompleteMsg:
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil
+		}
 		m.downloading = false
 
 		// Get actual file size from filesystem for completed download
@@ -374,6 +393,7 @@ func (m model) startQueue(assets []AssetInfo) (tea.Model, tea.Cmd) {
 	m.downloadHadErrors = false
 	m.downloadQueue.Reset()
 	m.downloadQueue.AddMultiple(assets)
+	m.queueCtx, m.queueCancel = context.WithCancel(m.downloadCtx)
 	return m.startCurrent()
 }
 
@@ -384,7 +404,7 @@ func (m model) startCurrent() (tea.Model, tea.Cmd) {
 		func() tea.Msg {
 			return startDownloadProgressMsg{asset: *asset}
 		},
-		downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
+		downloadAsset(m.queueCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
 	)
 }
 
@@ -396,6 +416,9 @@ func (m model) advanceQueue() (tea.Model, tea.Cmd) {
 }
 
 func (m model) finishQueue() (tea.Model, tea.Cmd) {
+	if m.queueCancel != nil {
+		m.queueCancel()
+	}
 	m.downloadFinished = true
 	m.downloadSuccess = !m.downloadHadErrors
 	if m.downloadHadErrors {

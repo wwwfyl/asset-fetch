@@ -120,3 +120,58 @@ func TestAddFlowQBackResetsTrackState(t *testing.T) {
 		}
 	}
 }
+
+func downloadingModel(t *testing.T, addFlow bool) (model, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	m := model{state: StateAssets, downloadCtx: ctx, downloadCancel: cancel, downloadDir: "/picked"}
+	m.addFlow, m.fromDashboard, m.offerTrack = addFlow, addFlow, addFlow
+	asset := AssetInfo{Name: "a", Size: 1}
+	next, _ := m.startQueue([]AssetInfo{asset})
+	next, _ = next.Update(startDownloadProgressMsg{asset: asset})
+	return next.(model), ctx
+}
+
+func TestAddFlowCancelReturnsToDashboard(t *testing.T) {
+	cwd, _ := os.Getwd()
+	m, ctx := downloadingModel(t, true)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	got := next.(model)
+	if hasQuit(cmd) || got.quitting {
+		t.Fatal("add-flow cancel must not quit")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("shared download context cancelled")
+	}
+	if got.state != StateDashboard || got.addFlow || got.offerTrack || got.fromDashboard || got.downloading || got.downloadDir != cwd {
+		t.Fatalf("unexpected: state=%v addFlow=%v offerTrack=%v dir=%q", got.state, got.addFlow, got.offerTrack, got.downloadDir)
+	}
+	for _, late := range []tea.Msg{downloadErrorMsg("Download cancelled by user"), downloadCompleteMsg{}, startDownloadProgressMsg{asset: AssetInfo{Name: "a", Size: 1}}} {
+		next, _ = got.Update(late)
+		if s := next.(model).state; s != StateDashboard || next.(model).downloadHadErrors {
+			t.Fatalf("late %T changed state to %v", late, s)
+		}
+	}
+}
+
+func TestURLModeCancelQuits(t *testing.T) {
+	m, ctx := downloadingModel(t, false)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if ctx.Err() == nil || cmd == nil {
+		t.Fatal("URL-mode cancel must cancel the shared context")
+	}
+	if _, cmd = next.Update(cmd()); !hasQuit(cmd) {
+		t.Fatal("URL-mode cancel must quit")
+	}
+}
+
+func TestLateDownloadErrorAfterAddFlowFinishIgnored(t *testing.T) {
+	m := queueModel(1)
+	m.addFlow, m.fromDashboard = true, true
+	next, _ := m.Update(downloadCompleteMsg{})
+	next, _ = next.Update(downloadErrorMsg("late"))
+	if got := next.(model); got.state != StateDashboard || got.downloadHadErrors {
+		t.Fatalf("state=%v hadErrors=%v", got.state, got.downloadHadErrors)
+	}
+}

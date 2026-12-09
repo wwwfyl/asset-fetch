@@ -90,11 +90,7 @@ func buildTrackPrompt(owner, repo string, assets []AssetInfo, releases []Release
 		}
 		e.App = app
 		e.Matches = countMatches(app.AssetMask, e.ReleaseAssets)
-		for _, existing := range apps {
-			if strings.EqualFold(existing.Repo, app.Repo) && existing.AssetMask == app.AssetMask {
-				e.Dup = true
-			}
-		}
+		e.Dup = isTracked(apps, app)
 		allDup = allDup && e.Dup
 		p.Entries = append(p.Entries, e)
 	}
@@ -102,6 +98,15 @@ func buildTrackPrompt(owner, repo string, assets []AssetInfo, releases []Release
 		return nil
 	}
 	return p
+}
+
+func isTracked(apps []AppConfig, app AppConfig) bool {
+	for _, a := range apps {
+		if strings.EqualFold(a.Repo, app.Repo) && a.AssetMask == app.AssetMask {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *trackPrompt) fields() []*string {
@@ -158,8 +163,16 @@ func (m model) saveTrack() (tea.Model, tea.Cmd) {
 		if e.Dup {
 			continue
 		}
+		if strings.TrimSpace(e.App.Name) == "" {
+			p.Err = "name is required"
+			return m, nil
+		}
 		if e.Matches == 0 {
 			p.Err = "mask matches no asset in this release"
+			return m, nil
+		}
+		if isTracked(m.apps, e.App) || isTracked(apps, e.App) {
+			p.Err = "already tracked: " + e.App.Repo + " " + e.App.AssetMask
 			return m, nil
 		}
 		e.App.DownloadDir = dir

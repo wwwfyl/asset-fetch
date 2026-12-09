@@ -73,6 +73,9 @@ func TestBuildTrackPromptPrerelease(t *testing.T) {
 	assets, releases := trackFixture()
 	releases[0].Prerelease = true
 	p := buildTrackPrompt("o", "r", assets, releases, nil, t.TempDir())
+	if p == nil {
+		t.Fatal("prompt is nil")
+	}
 	if p.Entries[0].App.ReleaseType != "" {
 		t.Errorf("release_type = %q", p.Entries[0].App.ReleaseType)
 	}
@@ -162,6 +165,34 @@ func TestTrackInputZeroMatchesBlocks(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
 		t.Errorf("home written: %v", entries)
+	}
+}
+
+func TestTrackInputSaveValidation(t *testing.T) {
+	cases := map[string]func(m *model){
+		"empty name": func(m *model) { m.track.Entries[0].App.Name = "  " },
+		"dup after edit": func(m *model) {
+			m.apps = []AppConfig{{Name: "x", Repo: "O/R", AssetMask: "robot-*.tpg"}}
+			m.track.Entries[0].App.AssetMask = "robot-*.tpg"
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("LOCALAPPDATA", home)
+			m := trackModel(t)
+			mutate(&m)
+			m.track.updateMatches()
+			next, _ := m.handleTrackInput("enter")
+			m = next.(model)
+			if m.track == nil || m.track.Err == "" || m.state != StateTrackPrompt {
+				t.Fatalf("state=%v track=%+v", m.state, m.track)
+			}
+			if entries, _ := os.ReadDir(home); len(entries) != 0 {
+				t.Errorf("home written: %v", entries)
+			}
+		})
 	}
 }
 

@@ -101,12 +101,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		return m, nil
 	case tea.KeyMsg:
+		// Text fields take runes literally (including "q"); a paste arrives as one multi-rune KeyMsg.
+		if msg.Type == tea.KeyRunes && !msg.Alt && (m.state == StateTrackPrompt || m.state == StateDashboard && m.addInputActive) {
+			return m.insertText(strings.NewReplacer("\r", "", "\n", "").Replace(string(msg.Runes)))
+		}
 		key := msg.String()
-		// While search input is active, in the track prompt and in the
-		// dashboard add input, "q" is a literal character, not the quit/back key.
-		searchTyping := key == "q" && (m.state == StateTrackPrompt ||
-			m.state == StateDashboard && m.addInputActive ||
-			m.listView.searchActive && (m.state == StateReleases || m.state == StateAssets))
+		// While search input is active, "q" is a literal character, not the quit/back key.
+		searchTyping := key == "q" && m.listView.searchActive && (m.state == StateReleases || m.state == StateAssets)
 		if (key == "ctrl+c" || key == "q") && !searchTyping {
 			if key == "q" && m.addFlow && m.errorMsg != "" {
 				m.errorMsg = ""
@@ -508,10 +509,20 @@ func (m model) handleAddInput(key string) (tea.Model, tea.Cmd) {
 		return m, fetchReleases(m)
 	default:
 		if utf8.RuneCountInString(key) == 1 {
-			m.addInput += key
-			m.addInputErr = ""
+			return m.insertText(key)
 		}
 	}
+	return m, nil
+}
+
+func (m model) insertText(s string) (tea.Model, tea.Cmd) {
+	if m.state == StateTrackPrompt {
+		*m.track.fields()[m.track.Focus] += s
+		m.track.updateMatches()
+		return m, nil
+	}
+	m.addInput += s
+	m.addInputErr = ""
 	return m, nil
 }
 

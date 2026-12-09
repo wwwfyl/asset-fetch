@@ -91,3 +91,17 @@ func TestDashboardBarText(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestPasteIntoAddInputAndTrackField(t *testing.T) {
+	for _, paste := range []bool{true, false} {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("https://github.com/o/r\r\n"), Paste: paste}
+		next, _ := press(model{state: StateDashboard}, "a").Update(msg)
+		if got := next.(model).addInput; got != "https://github.com/o/r" {
+			t.Errorf("paste=%v addInput = %q", paste, got)
+		}
+		next, _ = trackModel(t).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("-quick\n"), Paste: paste})
+		if got := next.(model).track.Entries[0].App.Name; got != "r-quick" {
+			t.Errorf("paste=%v name = %q", paste, got)
+		}
+	}
+}

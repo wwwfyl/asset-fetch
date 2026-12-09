@@ -133,13 +133,17 @@ func (m model) handleTrackInput(key string) (tea.Model, tea.Cmd) {
 		return m.saveTrack()
 	default:
 		if utf8.RuneCountInString(key) == 1 {
-			*fields[p.Focus] += key
+			return m.insertText(key)
 		}
 	}
+	p.updateMatches()
+	return m, nil
+}
+
+func (p *trackPrompt) updateMatches() {
 	for i := range p.Entries {
 		p.Entries[i].Matches = countMatches(p.Entries[i].App.AssetMask, p.Entries[i].ReleaseAssets)
 	}
-	return m, nil
 }
 
 func (m model) saveTrack() (tea.Model, tea.Cmd) {

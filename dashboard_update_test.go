@@ -145,3 +145,36 @@ func TestUKeyIgnoredWhenBusy(t *testing.T) {
 		t.Error("u on a busy tile should be a no-op")
 	}
 }
+
+func TestAppDownloadDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := appDownloadDir(AppConfig{DownloadDir: "~/x"}); got != filepath.Join(home, "x") {
+		t.Errorf("got %q", got)
+	}
+	wd, _ := os.Getwd()
+	if got := appDownloadDir(AppConfig{}); got != wd {
+		t.Errorf("got %q, want %q", got, wd)
+	}
+}
+
+func TestDoUpdateFileAppTarget(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "sub")
+	got, temp, err := updateTarget(AppConfig{DownloadDir: dir})
+	if err != nil || got != dir || temp {
+		t.Fatalf("got %q %v %v", got, temp, err)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("dir not created: %v", err)
+	}
+
+	app := AppConfig{Install: InstallConfig{Steps: []InstallStep{{}}}}
+	got, temp, err = updateTarget(app)
+	if err != nil || !temp {
+		t.Fatalf("got %q %v %v", got, temp, err)
+	}
+	defer os.RemoveAll(got)
+	if _, err := os.Stat(got); err != nil {
+		t.Fatal(err)
+	}
+}

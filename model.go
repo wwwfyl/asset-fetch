@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -27,6 +29,15 @@ type model struct {
 	downloadSuccess  bool
 	downloadResult   string
 
+	downloadHadErrors bool
+	addFlow           bool
+	offerTrack        bool
+	track             *trackPrompt
+
+	addInputActive bool
+	addInput       string
+	addInputErr    string
+
 	// Helper components
 	assetFormatter    AssetFormatter
 	progressFormatter ProgressFormatter
@@ -45,6 +56,8 @@ type model struct {
 	// Download lifecycle (per-model, not global)
 	downloadCtx    context.Context
 	downloadCancel context.CancelFunc
+	queueCtx       context.Context // child of downloadCtx, one per download queue
+	queueCancel    context.CancelFunc
 
 	// Injected from config at startup
 	gitHubToken string // effective token for the current single-app session
@@ -90,13 +103,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		return m, nil
 	case tea.KeyMsg:
+		// Text fields take runes literally (including "q"); a paste arrives as one multi-rune KeyMsg.
+		if msg.Type == tea.KeyRunes && !msg.Alt && (m.state == StateTrackPrompt || m.state == StateDashboard && m.addInputActive) {
+			return m.insertText(strings.NewReplacer("\r", "", "\n", "").Replace(string(msg.Runes)))
+		}
 		key := msg.String()
-		// While search input is active, "q" is a literal filter character,
-		// not the quit/back key.
-		searchTyping := key == "q" && m.listView.searchActive &&
-			(m.state == StateReleases || m.state == StateAssets)
+		// While search input is active, "q" is a literal character, not the quit/back key.
+		searchTyping := key == "q" && m.listView.searchActive && (m.state == StateReleases || m.state == StateAssets)
 		if (key == "ctrl+c" || key == "q") && !searchTyping {
-			if m.downloading {
+			if key == "q" && m.addFlow && m.errorMsg != "" {
+				m.errorMsg = ""
+				m.leaveAddFlow()
+				m.loading = false
+				m.state = StateDashboard
+				return m, nil
+			}
+			if m.state == StateDownloading {
+				if m.addFlow && key == "q" {
+					m.queueCancel()
+					m.downloadQueue.Reset()
+					m.downloading = false
+					m.errorMsg = ""
+					m.leaveAddFlow()
+					m.state = StateDashboard
+					return m, initDashboardTiles(m)
+				}
 				if m.downloadCancel != nil {
 					m.downloadCancel()
 				}
@@ -112,8 +143,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else if m.fromDashboard && (m.state == StateReleases || m.state == StateAssets) {
 				// Go back to the dashboard.
 				m.state = StateDashboard
-				m.fromDashboard = false
 				m.fromReleasesView = false
+				m.leaveAddFlow()
 				return m, nil
 			} else if m.state == StateDashboard && m.confirmUninstall {
 				m.confirmUninstall = false
@@ -137,12 +168,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleReleasesInput(key)
 		case StateAssets:
 			return m.handleAssetsInput(key)
+		case StateTrackPrompt:
+			return m.handleTrackInput(key)
 		case StateDownloading, StateFinished:
 			// No input handling during download states
 			return m, nil
 		}
 
 	case releasesMsg:
+		m.releases = msg.releases
 		// If a specific tag was requested, go directly to assets
 		if m.tag != "" {
 			m.listView.SetAssets(msg.assets)
@@ -156,7 +190,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			// Show releases list
 			m.listView.SetReleases(msg.releases)
-			m.releases = msg.releases
 			m.state = StateReleases
 			m.loading = false
 		}
@@ -168,6 +201,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tileUpdatedMsg:
 		if msg.index >= 0 && msg.index < len(m.tiles) {
 			t := &m.tiles[msg.index]
+			if t.Status == TileStatusUpdating || t.Status == TileStatusUninstalling {
+				break
+			}
 			if msg.err != "" {
 				t.Status = TileStatusError
 				t.Err = msg.err
@@ -192,7 +228,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case startDownloadProgressMsg:
-		// Start download progress updates
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil // queue already finished or cancelled
+		}
 		m.downloading = true
 		m.state = StateDownloading
 		return m, tea.Tick(time.Second, func(tick time.Time) tea.Msg {
@@ -203,38 +241,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 
 	case updateDownloadProgressMsg:
+		cur := m.downloadQueue.GetCurrent()
+		if !m.downloading || m.state != StateDownloading || cur == nil || *cur != msg.asset {
+			return m, nil
+		}
 		downloaded, _ := m.currentProgress.Get()
 		m.downloadQueue.UpdateProgress(downloaded, msg.asset.Size)
 
 		return m, tea.Tick(time.Second, func(tick time.Time) tea.Msg {
-			if m.downloading {
-				return updateDownloadProgressMsg{asset: msg.asset}
-			}
-			return nil
+			return updateDownloadProgressMsg{asset: msg.asset}
 		})
 
 	case downloadErrorMsg:
-		m.downloading = false
-
-		// Move to next download in queue
-		if m.downloadQueue.NextDownload() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
-		} else {
-			// All downloads completed (with errors)
-			m.downloadFinished = true
-			m.downloadSuccess = false
-			m.downloadResult = "Downloads completed with errors"
-			m.state = StateFinished
-			// Exit after showing results
-			return m, tea.Quit
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil
 		}
+		m.downloading = false
+		m.downloadHadErrors = true
+		return m.advanceQueue()
 
 	case cancelDownloadMsg:
 		// The shared download context is cancelled for good, so downloads
@@ -245,6 +269,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 
 	case downloadCompleteMsg:
+		if m.downloadQueue.GetCurrent() == nil {
+			return m, nil
+		}
 		m.downloading = false
 
 		// Get actual file size from filesystem for completed download
@@ -256,24 +283,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Mark current download as completed with actual file size
 		m.downloadQueue.CompleteCurrentDownload(actualSize)
 
-		if m.downloadQueue.NextDownload() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
-		}
-
-		// All downloads completed
-		m.downloadFinished = true
-		m.downloadSuccess = true
-		m.downloadResult = "All files downloaded and verified successfully"
-		m.state = StateFinished
-		// Exit after showing results
-		return m, tea.Quit
+		return m.advanceQueue()
 	}
 
 	return m, nil
@@ -368,25 +378,78 @@ func (m model) startDownload() (tea.Model, tea.Cmd) {
 			selectedAssets = []AssetInfo{*currentAsset}
 		}
 	}
-	if len(selectedAssets) > 0 {
-		m.downloadQueue.Reset()
-		m.downloadQueue.AddMultiple(selectedAssets)
-		if !m.downloadQueue.IsEmpty() {
-			asset := m.downloadQueue.GetCurrent()
-			m.currentProgress = &ProgressState{}
-			return m, tea.Batch(
-				func() tea.Msg {
-					return startDownloadProgressMsg{asset: *asset}
-				},
-				downloadAsset(m.downloadCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
-			)
+	if m.offerTrack {
+		cwd, _ := os.Getwd()
+		if p := buildTrackPrompt(m.repoOwner, m.repoName, selectedAssets, m.releases, m.apps, cwd); p != nil {
+			m.track = p
+			m.state = StateTrackPrompt
+			return m, nil
 		}
 	}
-	return m, nil
+	return m.startQueue(selectedAssets)
+}
+
+func (m model) startQueue(assets []AssetInfo) (tea.Model, tea.Cmd) {
+	if len(assets) == 0 {
+		return m, nil
+	}
+	m.downloadHadErrors = false
+	m.downloadQueue.Reset()
+	m.downloadQueue.AddMultiple(assets)
+	m.queueCtx, m.queueCancel = context.WithCancel(m.downloadCtx)
+	return m.startCurrent()
+}
+
+func (m model) startCurrent() (tea.Model, tea.Cmd) {
+	asset := m.downloadQueue.GetCurrent()
+	m.currentProgress = &ProgressState{}
+	return m, tea.Batch(
+		func() tea.Msg {
+			return startDownloadProgressMsg{asset: *asset}
+		},
+		downloadAsset(m.queueCtx, *asset, m.gitHubToken, m.downloadDir, m.currentProgress),
+	)
+}
+
+func (m model) advanceQueue() (tea.Model, tea.Cmd) {
+	if m.downloadQueue.NextDownload() {
+		return m.startCurrent()
+	}
+	return m.finishQueue()
+}
+
+func (m model) finishQueue() (tea.Model, tea.Cmd) {
+	if m.queueCancel != nil {
+		m.queueCancel()
+	}
+	m.downloadFinished = true
+	m.downloadSuccess = !m.downloadHadErrors
+	if m.downloadHadErrors {
+		m.downloadResult = "Downloads completed with errors"
+	} else {
+		m.downloadResult = "All files downloaded and verified successfully"
+	}
+	if m.addFlow {
+		m.leaveAddFlow()
+		m.state = StateDashboard
+		return m, initDashboardTiles(m)
+	}
+	m.state = StateFinished
+	return m, tea.Quit
+}
+
+// leaveAddFlow drops the add-flow state so later dashboard downloads neither
+// offer tracking nor reuse the folder picked in the prompt.
+func (m *model) leaveAddFlow() {
+	m.addFlow, m.fromDashboard, m.offerTrack = false, false, false
+	m.downloadDir, _ = os.Getwd()
 }
 
 // handleDashboardInput handles key input when the dashboard is the active state.
 func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
+	if m.loading {
+		return m, nil
+	}
 	if m.confirmUninstall {
 		switch key {
 		case "y", "Y":
@@ -404,6 +467,16 @@ func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
 		case "n", "N", "esc":
 			m.confirmUninstall = false
 		}
+		return m, nil
+	}
+
+	if m.addInputActive {
+		return m.handleAddInput(key)
+	}
+	if key == "a" {
+		m.addInputActive = true
+		m.addInput = ""
+		m.addInputErr = ""
 		return m, nil
 	}
 
@@ -437,6 +510,53 @@ func (m model) handleDashboardInput(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m model) handleAddInput(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "esc":
+		m.addInputActive = false
+		m.addInput = ""
+		m.addInputErr = ""
+	case "backspace":
+		if r := []rune(m.addInput); len(r) > 0 {
+			m.addInput = string(r[:len(r)-1])
+		}
+	case "enter":
+		owner, repo, tag, ok := parseRepoRef(strings.TrimSpace(m.addInput))
+		if !ok {
+			m.addInputErr = "expected owner/repo or a GitHub URL"
+			return m, nil
+		}
+		m.addInputActive = false
+		m.addInput = ""
+		m.addInputErr = ""
+		m.repoOwner, m.repoName, m.tag = owner, repo, tag
+		m.startWithReleases = tag == ""
+		m.assetMask = ""
+		m.gitHubToken = tokenForRepo(owner, repo, m.apps, m.globalToken)
+		m.addFlow = true
+		m.fromDashboard = true
+		m.offerTrack = true
+		m.loading = true
+		return m, fetchReleases(m)
+	default:
+		if utf8.RuneCountInString(key) == 1 {
+			return m.insertText(key)
+		}
+	}
+	return m, nil
+}
+
+func (m model) insertText(s string) (tea.Model, tea.Cmd) {
+	if m.state == StateTrackPrompt {
+		*m.track.fields()[m.track.Focus] += s
+		m.track.updateMatches()
+		return m, nil
+	}
+	m.addInput += s
+	m.addInputErr = ""
+	return m, nil
+}
+
 // openAppReleases switches the model to the releases/assets list for the app
 // at idx, reusing the existing fetchReleases pipeline. fromDashboard is set so
 // `q` later returns to the dashboard.
@@ -457,6 +577,7 @@ func (m model) openAppReleases(idx int) (tea.Model, tea.Cmd) {
 	m.assetMask = app.AssetMask
 	m.gitHubToken = tokenForApp(app, m.globalToken)
 	m.fromDashboard = true
+	m.offerTrack = false
 	m.loading = true
 	return m, fetchReleases(m)
 }
@@ -468,6 +589,8 @@ func (m model) View() string {
 	switch {
 	case m.quitting:
 		return "Goodbye!\n"
+	case m.errorMsg != "" && m.addFlow:
+		return fmt.Sprintf("Error: %s\n\nPress q to return to the dashboard\n", m.errorMsg)
 	case m.errorMsg != "":
 		return fmt.Sprintf("Error: %s\n", m.errorMsg)
 	case m.loading:
@@ -479,6 +602,8 @@ func (m model) View() string {
 		return renderDashboard(m)
 	case StateReleases, StateAssets:
 		return m.listView.Render()
+	case StateTrackPrompt:
+		return renderTrackPrompt(m.track)
 	case StateDownloading:
 		return "Download progress:\n\n" +
 			m.progressFormatter.RenderProgressTable(m.downloadQueue.assets, m.downloadQueue.progress)

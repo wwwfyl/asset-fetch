@@ -251,6 +251,7 @@ func TestRenderTileStatus(t *testing.T) {
 		{"ready not installed", TileInfo{Status: TileStatusReady, LatestVersion: "v1"}, "not installed"},
 		{"ready up to date", TileInfo{Status: TileStatusReady, LatestVersion: "v1", InstalledVersion: "v1"}, "up to date"},
 		{"ready update avail", TileInfo{Status: TileStatusReady, LatestVersion: "v2", InstalledVersion: "v1"}, "update available"},
+		{"file app not downloaded", TileInfo{Status: TileStatusReady, FileApp: true, LatestVersion: "v1"}, "update available"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

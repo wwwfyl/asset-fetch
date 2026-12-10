@@ -17,11 +17,16 @@ import (
 func startAppUpdate(ctx context.Context, idx int, app AppConfig, globalToken string) tea.Cmd {
 	return func() tea.Msg {
 		msg := tileOpCompleteMsg{index: idx}
-		if err := doUpdate(ctx, app, globalToken); err != nil {
+		version, err := doUpdate(ctx, app, globalToken)
+		if err != nil {
 			msg.err = err.Error()
 			return msg
 		}
-		msg.newInstalled = getInstalledVersion(app.Version)
+		if isFileApp(app) {
+			msg.newInstalled = version
+		} else {
+			msg.newInstalled = getInstalledVersion(app.Version)
+		}
 		return msg
 	}
 }
@@ -29,15 +34,15 @@ func startAppUpdate(ctx context.Context, idx int, app AppConfig, globalToken str
 // doUpdate validates the app, fetches its latest release, downloads the
 // matching asset into a temp directory, then runs install.unpack and
 // install.steps with $ASSET_FILE/$WORK_DIR/$INSTALL_DIR/$VERSION set.
-func doUpdate(ctx context.Context, app AppConfig, globalToken string) error {
+func doUpdate(ctx context.Context, app AppConfig, globalToken string) (string, error) {
 	log.Printf("update[%s]: starting, repo=%s release_type=%q asset_mask=%q", app.Name, app.Repo, app.ReleaseType, app.AssetMask)
 
 	owner, name, ok := splitRepo(app.Repo)
 	if !ok {
-		return fmt.Errorf("invalid repo: %s", app.Repo)
+		return "", fmt.Errorf("invalid repo: %s", app.Repo)
 	}
 	if app.AssetMask == "" {
-		return fmt.Errorf("asset_mask is required for the update flow")
+		return "", fmt.Errorf("asset_mask is required for the update flow")
 	}
 
 	token := tokenForApp(app, globalToken)
@@ -46,29 +51,31 @@ func doUpdate(ctx context.Context, app AppConfig, globalToken string) error {
 	releases, err := fetchReleasesFromGitHub(ctx, owner, name, "", token)
 	if err != nil {
 		log.Printf("update[%s]: fetch releases failed: %v", app.Name, err)
-		return err
+		return "", err
 	}
 	log.Printf("update[%s]: fetched %d releases", app.Name, len(releases))
 
 	release, err := pickRelease(releases, app.ReleaseType)
 	if err != nil {
 		log.Printf("update[%s]: pickRelease failed: %v", app.Name, err)
-		return err
+		return "", err
 	}
 	log.Printf("update[%s]: picked release %s (prerelease=%v)", app.Name, release.TagName, release.Prerelease)
 
 	asset, err := pickAsset(release.Assets, app.AssetMask)
 	if err != nil {
 		log.Printf("update[%s]: pickAsset failed: %v", app.Name, err)
-		return err
+		return "", err
 	}
 	log.Printf("update[%s]: matched asset %s (size=%d)", app.Name, asset.Name, asset.Size)
 
-	workDir, err := os.MkdirTemp("", "afetch-update-")
+	workDir, temp, err := updateTarget(app)
 	if err != nil {
-		return fmt.Errorf("create work dir: %w", err)
+		return "", fmt.Errorf("create work dir: %w", err)
 	}
-	defer os.RemoveAll(workDir)
+	if temp {
+		defer os.RemoveAll(workDir)
+	}
 	log.Printf("update[%s]: work dir %s", app.Name, workDir)
 
 	formatter := AssetFormatter{}
@@ -77,14 +84,19 @@ func doUpdate(ctx context.Context, app AppConfig, globalToken string) error {
 	switch m := downloadAsset(ctx, assetInfo, token, workDir, &ProgressState{})().(type) {
 	case downloadErrorMsg:
 		log.Printf("update[%s]: download failed: %s", app.Name, string(m))
-		return fmt.Errorf("download: %s", string(m))
+		return "", fmt.Errorf("download: %s", string(m))
 	case downloadCompleteMsg:
 		log.Printf("update[%s]: downloaded to %s", app.Name, m.filename)
 	}
 
+	if isFileApp(app) {
+		log.Printf("update[%s]: done", app.Name)
+		return normalizeVersion(release.TagName), nil
+	}
+
 	installDir := resolveInstallDir(app)
 	if err := os.MkdirAll(installDir, 0755); err != nil {
-		return fmt.Errorf("create install dir %s: %w", installDir, err)
+		return "", fmt.Errorf("create install dir %s: %w", installDir, err)
 	}
 	log.Printf("update[%s]: install_dir=%s", app.Name, installDir)
 
@@ -97,14 +109,24 @@ func doUpdate(ctx context.Context, app AppConfig, globalToken string) error {
 
 	log.Printf("update[%s]: running %d unpack step(s)", app.Name, len(app.Install.Unpack))
 	if err := runSteps(app.Install.Unpack, env); err != nil {
-		return fmt.Errorf("unpack: %w", err)
+		return "", fmt.Errorf("unpack: %w", err)
 	}
 	log.Printf("update[%s]: running %d install step(s)", app.Name, len(app.Install.Steps))
 	if err := runSteps(app.Install.Steps, env); err != nil {
-		return fmt.Errorf("install: %w", err)
+		return "", fmt.Errorf("install: %w", err)
 	}
 	log.Printf("update[%s]: done", app.Name)
-	return nil
+	return "", nil
+}
+
+// updateTarget returns download_dir for file apps, otherwise a fresh temp dir.
+func updateTarget(app AppConfig) (dir string, temp bool, err error) {
+	if isFileApp(app) {
+		dir = appDownloadDir(app)
+		return dir, false, os.MkdirAll(dir, 0755)
+	}
+	dir, err = os.MkdirTemp("", "afetch-update-")
+	return dir, true, err
 }
 
 // pickRelease picks one release matching releaseType:

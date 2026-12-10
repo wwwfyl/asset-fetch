@@ -58,10 +58,17 @@ func dashboardBarText(m model) string {
 	if m.confirmUninstall && m.selectedTile >= 0 && m.selectedTile < len(m.tiles) {
 		return confirmPromptStyle.Render("Uninstall " + m.tiles[m.selectedTile].Name + "? [y/N]")
 	}
+	if m.addInputActive {
+		out := "Add repo: " + m.addInput + "█"
+		if m.addInputErr != "" {
+			out += "  " + m.addInputErr
+		}
+		return out
+	}
 	if anyTileBusy(m.tiles) {
 		return "Tab/←/→ navigate · operation in progress… · ctrl+c force quit"
 	}
-	return "Tab/←/→ navigate · u update · d uninstall · Enter releases · q quit"
+	return "Tab/←/→ navigate · a add · u update · d uninstall · Enter releases · q quit"
 }
 
 // anyTileBusy reports whether any tile has an update or uninstall in flight.
@@ -105,6 +112,9 @@ func renderTileStatus(t TileInfo) string {
 	case TileStatusUninstalling:
 		return statusLoadingStyle.Render("↻ removing…")
 	case TileStatusReady:
+		if t.InstalledVersion == "" && t.FileApp {
+			return statusUpdateStyle.Render("● update available")
+		}
 		if t.InstalledVersion == "" {
 			return statusLoadingStyle.Render("(not installed)")
 		}

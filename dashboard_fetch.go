@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -12,7 +14,7 @@ import (
 func makeTiles(apps []AppConfig) []TileInfo {
 	tiles := make([]TileInfo, len(apps))
 	for i, app := range apps {
-		tiles[i] = TileInfo{Name: app.Name, Status: TileStatusLoading}
+		tiles[i] = TileInfo{Name: app.Name, Status: TileStatusLoading, FileApp: isFileApp(app)}
 	}
 	return tiles
 }
@@ -36,7 +38,10 @@ func initDashboardTiles(m model) tea.Cmd {
 func fetchTileData(ctx context.Context, idx int, app AppConfig, globalToken string) tea.Cmd {
 	return func() tea.Msg {
 		msg := tileUpdatedMsg{index: idx}
-		msg.installedVersion = getInstalledVersion(app.Version)
+		fileApp := isFileApp(app)
+		if !fileApp {
+			msg.installedVersion = getInstalledVersion(app.Version)
+		}
 
 		owner, name, ok := splitRepo(app.Repo)
 		if !ok {
@@ -54,6 +59,36 @@ func fetchTileData(ctx context.Context, idx int, app AppConfig, globalToken stri
 			return msg
 		}
 		msg.latestVersion = normalizeVersion(release.TagName)
+		if fileApp {
+			asset, err := pickAsset(release.Assets, app.AssetMask)
+			if err != nil {
+				msg.err = err.Error()
+				return msg
+			}
+			msg.installedVersion = localFileVersion(appDownloadDir(app), asset.Name)
+		}
 		return msg
 	}
+}
+
+// isFileApp reports whether the app is a plain download with no install or version probe.
+func isFileApp(app AppConfig) bool {
+	return len(app.Install.Unpack) == 0 && len(app.Install.Steps) == 0 && app.Version.Command == ""
+}
+
+func appDownloadDir(app AppConfig) string {
+	if app.DownloadDir != "" {
+		return expandHome(app.DownloadDir)
+	}
+	wd, _ := os.Getwd()
+	return wd
+}
+
+// localFileVersion returns the marker version only when the asset file still exists.
+func localFileVersion(dir, assetName string) string {
+	path := filepath.Join(dir, assetName)
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return normalizeVersion(readMarker(path))
 }

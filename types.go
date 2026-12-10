@@ -50,6 +50,7 @@ type AppConfig struct {
 	ReleaseType string          `yaml:"release_type"` // latest | latest-stable | pre-release
 	AssetMask   string          `yaml:"asset_mask"`
 	InstallDir  string          `yaml:"install_dir"`  // optional; default depends on euid
+	DownloadDir string          `yaml:"download_dir"` // optional; file projects only, default cwd
 	GitHubToken string          `yaml:"github_token"` // optional per-app override
 	Version     VersionConfig   `yaml:"version"`
 	Install     InstallConfig   `yaml:"install"`
@@ -216,6 +217,7 @@ const (
 	StateAssets
 	StateDownloading
 	StateFinished
+	StateTrackPrompt
 )
 
 // TileStatus tracks the per-app card lifecycle on the dashboard.
@@ -236,6 +238,7 @@ type TileInfo struct {
 	InstalledVersion string
 	Status           TileStatus
 	Err              string
+	FileApp          bool
 }
 
 // Custom messages

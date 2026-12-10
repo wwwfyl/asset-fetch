@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -68,5 +70,57 @@ func TestTileUpdatedMsgHandler(t *testing.T) {
 	out, _ = r.Update(tileUpdatedMsg{index: 99, latestVersion: "x"})
 	if got := len(out.(model).tiles); got != 2 {
 		t.Errorf("out-of-range update should not grow tiles, got len=%d", got)
+	}
+}
+
+func TestIsFileApp(t *testing.T) {
+	step := []InstallStep{{Run: "true"}}
+	cases := []struct {
+		name string
+		app  AppConfig
+		want bool
+	}{
+		{"zero", AppConfig{}, true},
+		{"command", AppConfig{Version: VersionConfig{Command: "x --version"}}, false},
+		{"steps", AppConfig{Install: InstallConfig{Steps: step}}, false},
+		{"unpack", AppConfig{Install: InstallConfig{Unpack: step}}, false},
+	}
+	for _, c := range cases {
+		if got := isFileApp(c.app); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestLocalFileVersion(t *testing.T) {
+	dir := t.TempDir()
+	withBoth := filepath.Join(dir, "a.bin")
+	if err := os.WriteFile(withBoth, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMarker(withBoth, "v1.2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := localFileVersion(dir, "a.bin"); got != "1.2" {
+		t.Errorf("both: got %q, want 1.2", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.bin"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := localFileVersion(dir, "b.bin"); got != "" {
+		t.Errorf("no marker: got %q", got)
+	}
+	if err := writeMarker(filepath.Join(dir, "c.bin"), "v1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := localFileVersion(dir, "c.bin"); got != "" {
+		t.Errorf("no file: got %q", got)
+	}
+}
+
+func TestMakeTilesFileApp(t *testing.T) {
+	tiles := makeTiles([]AppConfig{{Name: "f"}, {Name: "g", Version: VersionConfig{Command: "g -v"}}})
+	if !tiles[0].FileApp || tiles[1].FileApp {
+		t.Errorf("FileApp = %v, %v; want true, false", tiles[0].FileApp, tiles[1].FileApp)
 	}
 }
